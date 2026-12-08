@@ -3,7 +3,7 @@ name: Build Portable GameSpace
 on:
   push:
     branches: [ "17" ]
-  workflow_dispatch: # Memungkinkan pemicuan manual dari tab Actions
+  workflow_dispatch:
 
 jobs:
   build:
@@ -29,57 +29,46 @@ jobs:
 
       - name: Patch for Portability and LSPosed API
         run: |
-          python3 << 'EOF'
-          import re
-          import os
-
-          # 1. Patch app/build.gradle.kts
+          python3 << 'PYEOF'
+          import re, os
           build_file = 'app/build.gradle.kts'
           if os.path.exists(build_file):
-              with open(build_file, 'r') as f:
-                  content = f.read()
-
-              # Hapus dependensi system_libs yang mengikat ke build sistem ROM
-              content = re.sub(r'\s*compileOnly\(fileTree\(mapOf\("dir" to "\.\./system_libs", "include" to listOf\("\*\.jar"\)\)\)\)', '', content)
-
-              # Tambahkan Modern Xposed API (Kompatibel dengan LSPosed v2.2.2+)
-              content = re.sub(r'(dependencies \{)', r'\1\n    compileOnly("io.github.libxposed:api:102.0.0")', content)
-
-              # Turunkan minSdk ke 33 (Android 13) untuk kompatibilitas ROM yang lebih luas
-              content = re.sub(r'minSdk = 36', 'minSdk = 33', content)
-
-              # Hapus blok signingConfigs "platform" yang membutuhkan kunci sistem
-              content = re.sub(r'\s*signingConfigs \{\s*create\("platform"\) \{[^}]+\}\s*\}', '', content, flags=re.DOTALL)
-              
-              # Ganti penggunaan signing "platform" dengan "debug" bawaan agar bisa di-build sebagai aplikasi user
-              content = re.sub(r'signingConfig = signingConfigs\.getByName\("platform"\)', 'signingConfig = signingConfigs.getByName("debug")', content)
-
+              with open(build_file) as f:
+                  c = f.read()
+              c = re.sub(r'\s*compileOnly\(fileTree\(mapOf\("dir" to "\.\./system_libs", "include" to listOf\("\*\.jar"\)\)\)\)', '', c)
+              c = re.sub(r'(dependencies \{)', r'\1\n    compileOnly("io.github.libxposed:api:102.0.0")', c)
+              c = re.sub(r'minSdk = 36', 'minSdk = 33', c)
+              c = re.sub(r'\s*signingConfigs \{\s*create\("platform"\) \{[^}]+\}\s*\}', '', c, flags=re.DOTALL)
+              c = re.sub(r'signingConfig = signingConfigs\.getByName\("platform"\)', 'signingConfig = signingConfigs.getByName("debug")', c)
               with open(build_file, 'w') as f:
-                  f.write(content)
-              print("✅ Berhasil mempatch app/build.gradle.kts")
-
-          # 2. Patch AndroidManifest.xml
+                  f.write(c)
+              print("Patched build.gradle.kts")
           manifest_file = 'app/src/main/AndroidManifest.xml'
           if os.path.exists(manifest_file):
-              with open(manifest_file, 'r') as f:
-                  manifest = f.read()
-
-              # Hapus sharedUserId sistem agar bisa diinstal sebagai aplikasi user biasa
-              manifest = re.sub(r'\s*android:sharedUserId="android\.uid\.system"', '', manifest)
-              
-              # Opsional: Hapus izin khusus sistem yang mungkin menyebabkan error instalasi di user app
-              manifest = re.sub(r'\s*<uses-permission android:name="android\.permission\.INTERACT_ACROSS_USERS" />', '', manifest)
-              manifest = re.sub(r'\s*<uses-permission android:name="android\.permission\.READ_DEVICE_CONFIG" />', '', manifest)
-
+              with open(manifest_file) as f:
+                  m = f.read()
+              m = re.sub(r'\s*android:sharedUserId="android\.uid\.system"', '', m)
               with open(manifest_file, 'w') as f:
-                  f.write(manifest)
-              print("✅ Berhasil mempatch AndroidManifest.xml")
-          EOF
+                  f.write(m)
+              print("Patched AndroidManifest.xml")
+          themes_file = 'app/src/main/res/values/themes.xml'
+          if os.path.exists(themes_file):
+              with open(themes_file) as f:
+                  t = f.read()
+              t = t.replace('Theme.SubSettingsBase.Expressive', 'Theme.Material3.DayNight.NoActionBar')
+              t = t.replace('Theme.AlertDialog.SettingsLib', 'ThemeOverlay.Material3.MaterialAlertDialog')
+              t = t.replace('PreferenceTheme.SettingsLib', 'PreferenceThemeOverlay')
+              t = t.replace('SwitchCompat.SettingsLib', 'Widget.Material3.CompoundButton.Switch')
+              t = t.replace('Switch.SettingsLib', 'Widget.Material3.CompoundButton.Switch')
+              with open(themes_file, 'w') as f:
+                  f.write(t)
+              print("Patched themes.xml")
+          print("All patches done")
+          PYEOF
 
       - name: Build with Gradle
         run: |
           chmod +x gradlew
-          # Menggunakan assembleRelease yang sekarang akan menggunakan debug signing secara portabel
           ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Upload Artifact

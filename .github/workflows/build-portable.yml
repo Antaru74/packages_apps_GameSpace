@@ -1,0 +1,91 @@
+name: Build Portable GameSpace
+
+on:
+  push:
+    branches: [ "17" ]
+  workflow_dispatch: # Memungkinkan pemicuan manual dari tab Actions
+
+jobs:
+  build:
+    name: Build Portable GameSpace
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: 17
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          cache-read-only: false
+
+      - name: Patch for Portability and LSPosed API
+        run: |
+          python3 << 'EOF'
+          import re
+          import os
+
+          # 1. Patch app/build.gradle.kts
+          build_file = 'app/build.gradle.kts'
+          if os.path.exists(build_file):
+              with open(build_file, 'r') as f:
+                  content = f.read()
+
+              # Hapus dependensi system_libs yang mengikat ke build sistem ROM
+              content = re.sub(r'\s*compileOnly\(fileTree\(mapOf\("dir" to "\.\./system_libs", "include" to listOf\("\*\.jar"\)\)\)\)', '', content)
+
+              # Tambahkan Modern Xposed API (Kompatibel dengan LSPosed v2.2.2+)
+              content = re.sub(r'(dependencies \{)', r'\1\n    compileOnly("io.github.libxposed:api:102.0.0")', content)
+
+              # Turunkan minSdk ke 33 (Android 13) untuk kompatibilitas ROM yang lebih luas
+              content = re.sub(r'minSdk = 36', 'minSdk = 33', content)
+
+              # Hapus blok signingConfigs "platform" yang membutuhkan kunci sistem
+              content = re.sub(r'\s*signingConfigs \{\s*create\("platform"\) \{[^}]+\}\s*\}', '', content, flags=re.DOTALL)
+              
+              # Ganti penggunaan signing "platform" dengan "debug" bawaan agar bisa di-build sebagai aplikasi user
+              content = re.sub(r'signingConfig = signingConfigs\.getByName\("platform"\)', 'signingConfig = signingConfigs.getByName("debug")', content)
+
+              with open(build_file, 'w') as f:
+                  f.write(content)
+              print("✅ Berhasil mempatch app/build.gradle.kts")
+
+          # 2. Patch AndroidManifest.xml
+          manifest_file = 'app/src/main/AndroidManifest.xml'
+          if os.path.exists(manifest_file):
+              with open(manifest_file, 'r') as f:
+                  manifest = f.read()
+
+              # Hapus sharedUserId sistem agar bisa diinstal sebagai aplikasi user biasa
+              manifest = re.sub(r'\s*android:sharedUserId="android\.uid\.system"', '', manifest)
+              
+              # Opsional: Hapus izin khusus sistem yang mungkin menyebabkan error instalasi di user app
+              manifest = re.sub(r'\s*<uses-permission android:name="android\.permission\.INTERACT_ACROSS_USERS" />', '', manifest)
+              manifest = re.sub(r'\s*<uses-permission android:name="android\.permission\.READ_DEVICE_CONFIG" />', '', manifest)
+
+              with open(manifest_file, 'w') as f:
+                  f.write(manifest)
+              print("✅ Berhasil mempatch AndroidManifest.xml")
+          EOF
+
+      - name: Build with Gradle
+        run: |
+          chmod +x gradlew
+          # Menggunakan assembleRelease yang sekarang akan menggunakan debug signing secara portabel
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameSpace-Portable-LSPosed-Release
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 14
+          if-no-files-found: error
